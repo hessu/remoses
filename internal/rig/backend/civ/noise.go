@@ -147,6 +147,18 @@ func (r *Rig) SetAutoNotch(ctx context.Context, c backend.Conn, on bool) error {
 	return r.set(ctx, c, "auto notch", r.frame(cmdFunc, subAutoNotch, onOff(on)))
 }
 
+// notchWidthLegal reports whether 16 57 can be read in the mode the rig is in,
+// so the poll can skip it rather than provoke a rejection every slow tick.
+//
+// FM has no manual notch, and both an IC-9700 and an IC-7610 answer the width
+// read there with an NG — every five seconds for as long as the radio sits in
+// FM. The other notch reads still answer in FM, so only this one is fenced.
+func (r *Rig) notchWidthLegal() bool {
+	// An unknown mode is polled anyway, as filterWidthLegal does: not knowing
+	// the mode is not knowing the notch is absent.
+	return radio.Mode(r.mode.Load()) != radio.ModeFM
+}
+
 // noiseReads lists this model's noise and notch queries for the slow poll.
 func (r *Rig) noiseReads() []request {
 	var reqs []request
@@ -168,7 +180,7 @@ func (r *Rig) noiseReads() []request {
 	if r.model.NotchFreq {
 		reqs = append(reqs, request{KeyNotchFreq, r.frame(cmdLevel, subNotchFreq)})
 	}
-	if r.model.NotchWidth {
+	if r.model.NotchWidth && r.notchWidthLegal() {
 		reqs = append(reqs, request{KeyNotchWidth, r.frame(cmdFunc, subNotchWide)})
 	}
 	if r.model.AutoNotch {

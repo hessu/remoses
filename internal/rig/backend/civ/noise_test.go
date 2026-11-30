@@ -47,6 +47,47 @@ func TestPollSurvivesARejectedRead(t *testing.T) {
 	}
 }
 
+// TestNotchWidthIsNotPolledInFM is the rejection above, avoided rather than
+// survived. An IC-7610 sitting in FM drew an NG for 16 57 on every slow tick;
+// in any other mode, or before the mode is known, the width is still read.
+func TestNotchWidthIsNotPolledInFM(t *testing.T) {
+	for _, tt := range []struct {
+		mode radio.Mode
+		want bool
+	}{
+		{radio.ModeFM, false},
+		{radio.ModeCW, true},
+		{radio.ModeUSB, true},
+		{radio.ModeUnknown, true},
+	} {
+		t.Run(tt.mode.String(), func(t *testing.T) {
+			r, s := modelRig(t, "ic-7610")
+			r.mode.Store(uint32(tt.mode))
+			s.reject = map[string]bool{"16/57": true}
+
+			// Whatever else the slow tier returns, a refusal of the width must
+			// not be among it in FM, because the read must not go out at all.
+			_ = r.Poll(context.Background(), s, backend.PollSlow)
+
+			var sawWidth, sawNotch bool
+			for _, f := range s.log {
+				if len(f) >= 6 && f[4] == cmdFunc && f[5] == subNotchWide {
+					sawWidth = true
+				}
+				if len(f) >= 6 && f[4] == cmdFunc && f[5] == subNotch {
+					sawNotch = true
+				}
+			}
+			if sawWidth != tt.want {
+				t.Errorf("notch width read sent = %v, want %v", sawWidth, tt.want)
+			}
+			if !sawNotch {
+				t.Error("the manual notch switch was not read; only the width is fenced in FM")
+			}
+		})
+	}
+}
+
 // TestPollStopsOnATransportFailure is the other half. A dead link is not a
 // refusal, and carrying on would spend one full command timeout per remaining
 // read before anybody noticed.
