@@ -636,6 +636,10 @@ type fakeCW struct {
 	wpmLo  int
 	wpmHi  int
 	wpmOK  bool
+
+	// onAbort, when set, runs inside each Abort, so a test can see what the
+	// session looked like at the moment it asked the radio to stop.
+	onAbort func()
 }
 
 func newFakeCW() *fakeCW {
@@ -658,7 +662,11 @@ func (c *fakeCW) Abort() {
 	c.aborts++
 	c.status.Busy = false
 	c.status.Queued = 0
+	onAbort := c.onAbort
 	c.mu.Unlock()
+	if onAbort != nil {
+		onAbort()
+	}
 	select {
 	case c.aborted <- struct{}{}:
 	default:

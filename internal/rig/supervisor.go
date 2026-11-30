@@ -93,6 +93,19 @@ func (s *Session) runConnection(ctx context.Context) (connected bool, err error)
 	s.conn.Store(c)
 
 	defer func() {
+		// Shutting down with the link still up: make the radio safe while it can
+		// still hear us. onDisconnected aborts the CW too, but only after the port
+		// is closed, so on shutdown that abort never reached the radio — and a
+		// rig keyer holding a buffer of text, or a radio left keyed, would go on
+		// transmitting after remoses had exited. A link that has already died is
+		// skipped: there is nothing to send the abort over.
+		if connected && ctx.Err() != nil {
+			select {
+			case <-c.done:
+			default:
+				s.ForceRX("shutting down")
+			}
+		}
 		s.conn.Store(nil)
 		s.connected.Store(false)
 		c.close(nil)

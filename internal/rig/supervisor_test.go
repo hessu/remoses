@@ -3,6 +3,7 @@ package rig
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -177,6 +178,45 @@ func TestJitterStaysWithinBounds(t *testing.T) {
 	}
 	if got := jitter(0); got != 0 {
 		t.Errorf("jitter(0) = %s, want 0", got)
+	}
+}
+
+// TestShutdownMakesTheRadioSafeBeforeClosingThePort is the bug an IC-7610 log
+// showed on the way out: "no link to send the CW abort to", logged after the
+// port had already closed. The abort ran, but only once there was nothing left
+// to send it over, so whatever the rig's keyer held — and a keyed transmitter —
+// outlived the daemon that was supposed to be in charge of it.
+func TestShutdownMakesTheRadioSafeBeforeClosingThePort(t *testing.T) {
+	h := startedHarness(t, nil)
+
+	var firstAbortHadLink, sawAbort atomic.Bool
+	sender := newFakeCW()
+	sender.onAbort = func() {
+		if sawAbort.CompareAndSwap(false, true) {
+			firstAbortHadLink.Store(h.s.conn.Load() != nil)
+		}
+	}
+	h.s.SetCWSender(sender)
+
+	if _, err := h.s.SetPTT(context.Background(), true); err != nil {
+		t.Fatalf("SetPTT: %v", err)
+	}
+	if _, _, ptt, _ := h.dev.snapshot(); !ptt {
+		t.Fatal("radio did not key")
+	}
+
+	if err := h.s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if !sawAbort.Load() {
+		t.Fatal("shutdown never aborted the CW")
+	}
+	if !firstAbortHadLink.Load() {
+		t.Error("the CW abort ran after the port was gone, so it never reached the radio")
+	}
+	if _, _, ptt, _ := h.dev.snapshot(); ptt {
+		t.Error("the radio is still keyed after shutdown")
 	}
 }
 
